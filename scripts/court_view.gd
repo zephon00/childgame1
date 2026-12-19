@@ -10,15 +10,23 @@ var rink := Rect2()
 var goal_height := 240.0
 var score_player := 0
 var score_cpu := 0
-var win_score := 5
 var corner := 90.0
+var time_left := 0.0
+var time_total := 1.0
+var overtime := false
 
 
-func setup(new_rink: Rect2, new_goal_height: float, new_win_score: int, new_corner: float) -> void:
+func setup(new_rink: Rect2, new_goal_height: float, new_corner: float) -> void:
 	rink = new_rink
 	goal_height = new_goal_height
-	win_score = new_win_score
 	corner = new_corner
+	queue_redraw()
+
+
+func set_time(new_time_left: float, new_time_total: float, is_overtime: bool) -> void:
+	time_left = new_time_left
+	time_total = new_time_total
+	overtime = is_overtime
 	queue_redraw()
 
 
@@ -82,13 +90,22 @@ func _draw_score(center: Vector2) -> void:
 	_draw_centered_text(str(score_player), Vector2(center.x - 200.0, center.y + 78.0), 220, player_color)
 	_draw_centered_text(str(score_cpu), Vector2(center.x + 200.0, center.y + 78.0), 220, cpu_color)
 
-	for i in win_score:
-		var offset := 70.0 + i * 36.0
-		var y := rink.position.y + 34.0
-		var player_dot := Palette.PLAYER if i < score_player else Palette.LINE
-		var cpu_dot := Palette.CPU if i < score_cpu else Palette.LINE
-		draw_circle(Vector2(center.x - offset, y), 12.0, player_dot)
-		draw_circle(Vector2(center.x + offset, y), 12.0, cpu_dot)
+	_draw_time_bar(center)
+
+
+## 残り時間のバー。最後の10秒はオレンジ、延長戦は金色になる
+func _draw_time_bar(center: Vector2) -> void:
+	var width := 460.0
+	var height := 16.0
+	var frame := Rect2(center.x - width / 2.0, rink.position.y + 18.0, width, height)
+	draw_rect(frame, Palette.LINE)
+	var fraction := clampf(time_left / time_total, 0.0, 1.0)
+	var color := Palette.PLAYER
+	if overtime:
+		color = Palette.WIN
+	elif time_left <= 10.0:
+		color = Palette.PUCK_RIM
+	draw_rect(Rect2(frame.position, Vector2(width * fraction, height)), color)
 
 
 func _draw_centered_text(text: String, baseline_center: Vector2, size: int, color: Color) -> void:

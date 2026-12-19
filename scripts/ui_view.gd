@@ -5,9 +5,10 @@ extends Node2D
 
 const SCREEN := Rect2(0.0, 0.0, 1280.0, 720.0)
 
-## "menu" / "play" / "goal" / "over"
+## "menu" / "play" / "goal" / "extra" / "over"
 var mode := "menu"
-var player_won := false
+## "win" / "lose" / "draw"
+var result := "win"
 var last_scorer_is_player := true
 var menu_buttons: Array[Rect2] = []
 var over_buttons: Array[Rect2] = []
@@ -23,6 +24,8 @@ func _draw() -> void:
 			_draw_menu()
 		"goal":
 			_draw_goal()
+		"extra":
+			_draw_extra()
 		"over":
 			_draw_over()
 
@@ -47,12 +50,20 @@ func _draw_goal() -> void:
 	_text("GOAL!", Vector2(640.0, 360.0), 170, color.lightened(0.15))
 
 
+func _draw_extra() -> void:
+	draw_rect(SCREEN, Color(0.0, 0.0, 0.0, 0.25))
+	_text("EXTRA!", Vector2(640.0, 360.0), 170, Palette.WIN)
+
+
 func _draw_over() -> void:
 	draw_rect(SCREEN, Palette.OVERLAY)
-	if player_won:
-		_text("WIN!", Vector2(640.0, 270.0), 190, Palette.WIN)
-	else:
-		_text("LOSE", Vector2(640.0, 270.0), 190, Palette.LOSE)
+	match result:
+		"win":
+			_text("WIN!", Vector2(640.0, 270.0), 190, Palette.WIN)
+		"lose":
+			_text("LOSE", Vector2(640.0, 270.0), 190, Palette.LOSE)
+		_:
+			_text("DRAW", Vector2(640.0, 270.0), 190, Color.WHITE)
 	if over_buttons.size() < 2:
 		return
 

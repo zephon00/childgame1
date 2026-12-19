@@ -2,7 +2,7 @@ extends Node2D
 ## ホッケー対戦ゲームの本体。ルール・物理・CPU・入力をここで扱う。
 ## 見た目は court_view.gd / disc_view.gd / ui_view.gd に分けてあり、あとで画像に差し替えやすい。
 
-enum State { MENU, PLAYING, GOAL, GAME_OVER }
+enum State { MENU, PLAYING, GOAL, EXTRA, GAME_OVER }
 
 const CENTER := Vector2(640.0, 360.0)
 const RINK := Rect2(70.0, 40.0, 1140.0, 640.0)
@@ -28,8 +28,11 @@ const MALLET_BOUNCE := 0.9
 const PLAYER_SPEED := 2000.0
 const SUBSTEPS := 4
 
-const WIN_SCORE := 5
+## 試合時間(秒)。同点なら延長戦(先に点を取った方が勝ち)、それでも同点なら引き分け
+const MATCH_TIME := 120.0
+const OVERTIME_TIME := 30.0
 const GOAL_PAUSE := 1.4
+const EXTRA_PAUSE := 1.6
 
 const MENU_BUTTONS: Array[Rect2] = [
 	Rect2(340.0, 340.0, 260.0, 170.0),
@@ -54,6 +57,10 @@ var score_player := 0
 var score_cpu := 0
 var last_scorer_is_player := true
 var goal_timer := 0.0
+var time_left := MATCH_TIME
+var in_overtime := false
+## "win" / "lose" / "draw"
+var result := "win"
 
 var puck_pos := CENTER
 var puck_vel := Vector2.ZERO
@@ -79,7 +86,7 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Palette.BACKGROUND)
 
 	court = CourtView.new()
-	court.setup(RINK, GOAL_HEIGHT, WIN_SCORE, CORNER)
+	court.setup(RINK, GOAL_HEIGHT, CORNER)
 	add_child(court)
 
 	puck_view = _make_disc(PUCK_RADIUS, Palette.PUCK, Palette.PUCK_RIM)
@@ -113,18 +120,23 @@ func _set_state(new_state: State) -> void:
 			ui.mode = "play"
 		State.GOAL:
 			ui.mode = "goal"
+		State.EXTRA:
+			ui.mode = "extra"
 		State.GAME_OVER:
 			ui.mode = "over"
-	ui.player_won = score_player > score_cpu
+	ui.result = result
 	ui.last_scorer_is_player = last_scorer_is_player
 	ui.refresh()
 	court.set_score(score_player, score_cpu)
+	_update_time_bar()
 
 
 func _start_game(level: int) -> void:
 	difficulty = level
 	score_player = 0
 	score_cpu = 0
+	time_left = MATCH_TIME
+	in_overtime = false
 	dragging = false
 	_reset_positions(true)
 	_set_state(State.PLAYING)
@@ -155,12 +167,40 @@ func _on_goal(player_scored: bool) -> void:
 
 
 func _finish_goal() -> void:
-	if maxi(score_player, score_cpu) >= WIN_SCORE:
-		_set_state(State.GAME_OVER)
+	# 延長戦は、先に点を取った方の勝ち
+	if in_overtime:
+		_end_game()
 		return
 	# 点を取られた側にパックを置く
 	_reset_positions(not last_scorer_is_player)
 	_set_state(State.PLAYING)
+
+
+func _end_game() -> void:
+	if score_player > score_cpu:
+		result = "win"
+	elif score_player < score_cpu:
+		result = "lose"
+	else:
+		result = "draw"
+	_set_state(State.GAME_OVER)
+
+
+func _on_time_up() -> void:
+	# 点差がある、または延長戦でも同点なら、そこで終わり
+	if score_player != score_cpu or in_overtime:
+		_end_game()
+		return
+	# 同点なら延長戦へ(パックを置く側はランダム)
+	in_overtime = true
+	time_left = OVERTIME_TIME
+	_reset_positions(randf() < 0.5)
+	goal_timer = EXTRA_PAUSE
+	_set_state(State.EXTRA)
+
+
+func _update_time_bar() -> void:
+	court.set_time(time_left, OVERTIME_TIME if in_overtime else MATCH_TIME, in_overtime)
 
 
 # --- 入力 ---------------------------------------------------------------
@@ -214,10 +254,19 @@ func _physics_process(delta: float) -> void:
 				_step_puck(step)
 				if state != State.PLAYING:
 					break
+			if state == State.PLAYING:
+				time_left = maxf(time_left - delta, 0.0)
+				_update_time_bar()
+				if time_left <= 0.0:
+					_on_time_up()
 		State.GOAL:
 			goal_timer -= delta
 			if goal_timer <= 0.0:
 				_finish_goal()
+		State.EXTRA:
+			goal_timer -= delta
+			if goal_timer <= 0.0:
+				_set_state(State.PLAYING)
 	_sync_views()
 
 
