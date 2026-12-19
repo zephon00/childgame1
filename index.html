@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0f1b2d">
+<title>ホッケー対戦</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #0f1b2d; overflow: hidden;
+    overscroll-behavior: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; }
+  #rotate {
+    display: none; position: fixed; inset: 0; z-index: 2; background: #0f1b2d; color: #fff;
+    flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    font: 700 7vw/1.6 "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif;
+  }
+  #rotate .icon { font-size: 18vw; display: inline-block; transform: rotate(90deg); }
+  @media (orientation: portrait) { #rotate { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div id="rotate"><div class="icon">📱</div><div>スマホを<br>よこむきにしてね</div></div>
+
+<script>
+(() => {
+'use strict';
+
+// ====================================================================
+// 定数(Godot版 scripts/main.gd と同じ値)
+// ====================================================================
+const W = 1280, H = 720;
+const CX = 640, CY = 360;
+const RX = 70, RY = 40, RW = 1140, RH = 640;
+const RR = RX + RW, RB = RY + RH;               // コートの右端・下端
+const GOAL_HEIGHT = 240;
+const CORNER = 90;                              // 斜めに切った角の大きさ
+const SQRT2 = Math.SQRT2;
+const CORNER_POINTS = [[70, 40], [1210, 40], [70, 680], [1210, 680]];
+const CORNER_DIRS = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
+
+const PUCK_RADIUS = 26;
+const MALLET_RADIUS = 48;
+const PUCK_MAX_SPEED = 1500;
+const PUCK_FRICTION = 0.8;                      // 1秒たったときに残る速度の割合
+const WALL_BOUNCE = 0.95;
+const MALLET_BOUNCE = 0.9;
+const PLAYER_SPEED = 2000;
+const SUBSTEPS = 4;
+
+const MATCH_TIME = 120;                         // 試合時間(秒)
+const OVERTIME_TIME = 30;                       // 延長戦(秒)
+const GOAL_PAUSE = 1.4;
+const EXTRA_PAUSE = 1.6;
+
+const MENU_BUTTONS = [
+  { x: 340, y: 340, w: 260, h: 170 },
+  { x: 680, y: 340, w: 260, h: 170 },
+];
+const OVER_BUTTONS = [
+  { x: 400, y: 430, w: 220, h: 130 },
+  { x: 660, y: 430, w: 220, h: 130 },
+];
+const LEVEL_NAMES = ['かんたん', 'ふつう'];
+
+// CPUの強さ。speed: 最高速度、error: 守るときのずれ、
+// predict: パックの動きを先読みするか、aim: ゴールをねらうときのずれ
+const DIFFICULTIES = [
+  { speed: 380, error: 90, predict: false, aim: 220 },
+  { speed: 700, error: 55, predict: true, aim: 130 },
+];
+
+// 色
+const COLOR = {
+  bg: '#0f1b2d', wall: '#2b3a55', ice: '#e8f4fb', line: '#9ec9e6',
+  player: '#3b82f6', playerDark: '#1d4ed8', cpu: '#ef4444', cpuDark: '#b91c1c',
+  puck: '#1f2937', puckRim: '#f59e0b',
+  button: '#fbbf24', buttonIcon: '#7c2d12', overlay: 'rgba(13,26,46,0.78)',
+  win: '#fde047', lose: '#93c5fd',
+};
+const FONT = '"Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif';
+
+// ====================================================================
+// ゲームの状態
+// ====================================================================
+const g = {
+  state: 'menu',            // menu / playing / goal / extra / over
+  difficulty: 0,
+  scorePlayer: 0, scoreCpu: 0,
+  lastScorerIsPlayer: true,
+  timer: 0,                 // ゴール・延長の演出時間
+  timeLeft: MATCH_TIME,
+  inOvertime: false,
+  result: 'win',            // win / lose / draw
+  puck: { x: CX, y: CY, vx: 0, vy: 0 },
+  player: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 },
+  cpu: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 },
+  cpuError: 0, cpuAimError: 0, cpuErrorTimer: 0,
+  dragging: false, pointerId: null,
+};
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+function resetPositions(puckOnPlayerSide) {
+  g.player.x = RX + 200; g.player.y = CY;
+  g.cpu.x = RR - 200; g.cpu.y = CY;
+  g.player.tx = g.player.x; g.player.ty = g.player.y;
+  g.cpu.tx = g.cpu.x; g.cpu.ty = g.cpu.y;
+  g.player.vx = g.player.vy = g.cpu.vx = g.cpu.vy = 0;
+  const side = puckOnPlayerSide ? -1 : 1;
+  g.puck.x = CX + side * 200; g.puck.y = CY;
+  g.puck.vx = g.puck.vy = 0;
+}
+
+function startGame(level) {
+  g.difficulty = level;
+  g.scorePlayer = 0; g.scoreCpu = 0;
+  g.timeLeft = MATCH_TIME;
+  g.inOvertime = false;
+  g.dragging = false;
+  resetPositions(true);
+  g.state = 'playing';
+}
+
+function endGame() {
+  if (g.scorePlayer > g.scoreCpu) g.result = 'win';
+  else if (g.scorePlayer < g.scoreCpu) g.result = 'lose';
+  else g.result = 'draw';
+  g.state = 'over';
+}
+
+function onGoal(playerScored) {
+  if (playerScored) g.scorePlayer++; else g.scoreCpu++;
+  g.lastScorerIsPlayer = playerScored;
+  g.puck.vx = g.puck.vy = 0;
+  g.timer = GOAL_PAUSE;
+  g.state = 'goal';
+}
+
+function finishGoal() {
+  if (g.inOvertime) { endGame(); return; }       // 延長戦は先に点を取った方の勝ち
+  resetPositions(!g.lastScorerIsPlayer);          // 点を取られた側にパックを置く
+  g.state = 'playing';
+}
+
+function onTimeUp() {
+  if (g.scorePlayer !== g.scoreCpu || g.inOvertime) { endGame(); return; }
+  g.inOvertime = true;                            // 同点なら延長戦へ
+  g.timeLeft = OVERTIME_TIME;
+  resetPositions(Math.random() < 0.5);
+  g.timer = EXTRA_PAUSE;
+  g.state = 'extra';
+}
+
+// ====================================================================
+// 入力(マウスとタッチを pointer イベントで共通に扱う)
+// ====================================================================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function toField(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+}
+const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+
+canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (g.pointerId !== null) return;
+  const p = toField(e);
+  if (g.state === 'menu') {
+    MENU_BUTTONS.forEach((b, i) => { if (inRect(p, b)) startGame(i); });
+  } else if (g.state === 'playing') {
+    g.pointerId = e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    g.dragging = true;
+    setPlayerTarget(p);
+  } else if (g.state === 'over') {
+    if (inRect(p, OVER_BUTTONS[0])) startGame(g.difficulty);
+    else if (inRect(p, OVER_BUTTONS[1])) { resetPositions(true); g.state = 'menu'; }
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (g.dragging && e.pointerId === g.pointerId && g.state === 'playing') {
+    e.preventDefault();
+    setPlayerTarget(toField(e));
+  }
+});
+function releasePointer(e) {
+  if (e.pointerId !== g.pointerId) return;
+  g.pointerId = null;
+  g.dragging = false;
+  g.player.tx = g.player.x; g.player.ty = g.player.y;
+}
+canvas.addEventListener('pointerup', releasePointer);
+canvas.addEventListener('pointercancel', releasePointer);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function setPlayerTarget(p) {
+  const c = clampPlayer(p.x, p.y);
+  g.player.tx = c.x; g.player.ty = c.y;
+}
+
+// ====================================================================
+// 移動の範囲
+// ====================================================================
+function cornerDepth(x, y, r, i) {
+  const lx = x - CORNER_POINTS[i][0], ly = y - CORNER_POINTS[i][1];
+  const u = lx * CORNER_DIRS[i][0] + ly * CORNER_DIRS[i][1];
+  return (CORNER + r * SQRT2 - u) / SQRT2;
+}
+function avoidCorners(x, y, r) {
+  for (let i = 0; i < 4; i++) {
+    const d = cornerDepth(x, y, r, i);
+    if (d > 0) {
+      x += CORNER_DIRS[i][0] / SQRT2 * d;
+      y += CORNER_DIRS[i][1] / SQRT2 * d;
+    }
+  }
+  return { x, y };
+}
+function clampPlayer(x, y) {
+  return avoidCorners(
+    clamp(x, RX + MALLET_RADIUS, CX - MALLET_RADIUS),
+    clamp(y, RY + MALLET_RADIUS, RB - MALLET_RADIUS), MALLET_RADIUS);
+}
+function clampCpu(x, y) {
+  return avoidCorners(
+    clamp(x, CX + MALLET_RADIUS, RR - MALLET_RADIUS),
+    clamp(y, RY + MALLET_RADIUS, RB - MALLET_RADIUS), MALLET_RADIUS);
+}
+
+function approach(m, tx, ty, speed, dt) {
+  const dx = tx - m.x, dy = ty - m.y;
+  const dist = Math.hypot(dx, dy);
+  const step = speed * dt;
+  if (dist <= step) { m.vx = dx / dt; m.vy = dy / dt; m.x = tx; m.y = ty; return; }
+  const nx = dx / dist * step, ny = dy / dist * step;
+  m.vx = nx / dt; m.vy = ny / dt;
+  m.x += nx; m.y += ny;
+}
+function movePlayer(dt) {
+  const t = clampPlayer(g.player.tx, g.player.ty);
+  approach(g.player, t.x, t.y, PLAYER_SPEED, dt);
+}
+function moveCpu(dt) {
+  const t = clampCpu(g.cpu.tx, g.cpu.ty);
+  approach(g.cpu, t.x, t.y, DIFFICULTIES[g.difficulty].speed, dt);
+}
+
+// ====================================================================
+// CPU
+// ====================================================================
+function predictPuckY(x) {
+  const t = (x - g.puck.x) / g.puck.vx;
+  const y = g.puck.y + g.puck.vy * t;
+  const top = RY + PUCK_RADIUS;
+  const height = (RB - PUCK_RADIUS) - top;
+  let folded = (((y - top) % (2 * height)) + 2 * height) % (2 * height);
+  if (folded > height) folded = 2 * height - folded;
+  return top + folded;
+}
+
+function updateCpuTarget(dt) {
+  const lv = DIFFICULTIES[g.difficulty];
+  const { puck, cpu } = g;
+  g.cpuErrorTimer -= dt;
+  if (g.cpuErrorTimer <= 0) {
+    g.cpuErrorTimer = 0.6;
+    g.cpuError = rand(-1, 1) * lv.error;
+    g.cpuAimError = rand(-1, 1) * lv.aim;
+  }
+
+  const homeX = RR - 170;
+  if (puck.x < CX + 10) {
+    // パックがプレイヤー側: ゴール前で待ちかまえる
+    let guardY = puck.y;
+    if (lv.predict) {
+      guardY = puck.vx > 50 ? predictPuckY(homeX) : CY + (puck.y - CY) * 0.5;
+    }
+    cpu.tx = homeX; cpu.ty = guardY + g.cpuError;
+    return;
+  }
+
+  // パックが自分側: プレイヤーのゴールをねらって打つ
+  const ax = RX, ay = CY + g.cpuAimError;
+  let dx = ax - puck.x, dy = ay - puck.y;
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  const rx = cpu.x - puck.x, ry = cpu.y - puck.y;
+  const behind = MALLET_RADIUS + PUCK_RADIUS + 20;
+  if (rx * dx + ry * dy < 0 && Math.abs(rx * dy - ry * dx) < 40) {
+    cpu.tx = puck.x + dx * 140; cpu.ty = puck.y + dy * 140;     // 打ちぬく
+  } else {
+    cpu.tx = puck.x - dx * behind; cpu.ty = puck.y - dy * behind; // うしろへ回りこむ
+  }
+}
+
+// ====================================================================
+// パックの物理
+// ====================================================================
+function bounceWalls() {
+  const p = g.puck;
+  const goalTop = CY - GOAL_HEIGHT / 2, goalBottom = goalTop + GOAL_HEIGHT;
+  const inSlot = p.y > goalTop + PUCK_RADIUS && p.y < goalBottom - PUCK_RADIUS;
+
+  if (p.y - PUCK_RADIUS < RY) { p.y = RY + PUCK_RADIUS; p.vy = Math.abs(p.vy) * WALL_BOUNCE; }
+  else if (p.y + PUCK_RADIUS > RB) { p.y = RB - PUCK_RADIUS; p.vy = -Math.abs(p.vy) * WALL_BOUNCE; }
+
+  if (inSlot) return;   // ゴールの幅の中なら、左右の壁を通りぬけてゴールに入る
+  if (p.x - PUCK_RADIUS < RX) { p.x = RX + PUCK_RADIUS; p.vx = Math.abs(p.vx) * WALL_BOUNCE; }
+  else if (p.x + PUCK_RADIUS > RR) { p.x = RR - PUCK_RADIUS; p.vx = -Math.abs(p.vx) * WALL_BOUNCE; }
+}
+
+function bounceCorners() {
+  const p = g.puck;
+  for (let i = 0; i < 4; i++) {
+    const depth = cornerDepth(p.x, p.y, PUCK_RADIUS, i);
+    if (depth <= 0) continue;
+    const nx = CORNER_DIRS[i][0] / SQRT2, ny = CORNER_DIRS[i][1] / SQRT2;
+    p.x += nx * depth; p.y += ny * depth;
+    const along = p.vx * nx + p.vy * ny;
+    if (along < 0) {
+      p.vx -= (1 + WALL_BOUNCE) * along * nx;
+      p.vy -= (1 + WALL_BOUNCE) * along * ny;
+    }
+  }
+}
+
+function collideMallet(m) {
+  const p = g.puck;
+  let ox = p.x - m.x, oy = p.y - m.y;
+  const dist = Math.hypot(ox, oy);
+  const minDist = PUCK_RADIUS + MALLET_RADIUS;
+  if (dist >= minDist) return;
+  let nx = 1, ny = 0;
+  if (dist >= 0.001) { nx = ox / dist; ny = oy / dist; }
+  p.x = m.x + nx * minDist; p.y = m.y + ny * minDist;
+  const along = (p.vx - m.vx) * nx + (p.vy - m.vy) * ny;
+  if (along < 0) {
+    p.vx -= (1 + MALLET_BOUNCE) * along * nx;
+    p.vy -= (1 + MALLET_BOUNCE) * along * ny;
+  }
+  const sp = Math.hypot(p.vx, p.vy);
+  if (sp > PUCK_MAX_SPEED) { p.vx *= PUCK_MAX_SPEED / sp; p.vy *= PUCK_MAX_SPEED / sp; }
+}
+
+function stepPuck(dt) {
+  const p = g.puck;
+  p.x += p.vx * dt; p.y += p.vy * dt;
+  const f = Math.pow(PUCK_FRICTION, dt);
+  p.vx *= f; p.vy *= f;
+  bounceWalls(); bounceCorners();
+  collideMallet(g.player); collideMallet(g.cpu);
+  bounceWalls(); bounceCorners();
+  if (p.x < RX - PUCK_RADIUS) onGoal(false);
+  else if (p.x > RR + PUCK_RADIUS) onGoal(true);
+}
+
+// ====================================================================
+// 1ステップ(1/60秒)の更新
+// ====================================================================
+function update(dt) {
+  if (g.state === 'playing') {
+    updateCpuTarget(dt);
+    const step = dt / SUBSTEPS;
+    for (let i = 0; i < SUBSTEPS; i++) {
+      movePlayer(step); moveCpu(step); stepPuck(step);
+      if (g.state !== 'playing') break;
+    }
+    if (g.state === 'playing') {
+      g.timeLeft = Math.max(g.timeLeft - dt, 0);
+      if (g.timeLeft <= 0) onTimeUp();
+    }
+  } else if (g.state === 'goal') {
+    g.timer -= dt;
+    if (g.timer <= 0) finishGoal();
+  } else if (g.state === 'extra') {
+    g.timer -= dt;
+    if (g.timer <= 0) g.state = 'playing';
+  }
+}
+
+// ====================================================================
+// 描画(見た目はここだけ。画像に差し替えるときはこの部分を置き換える)
+// ====================================================================
+function lighten(hex, t) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(c + (255 - c) * t);
+  return `rgb(${mix(n >> 16)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
+}
+function withAlpha(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function circle(x, y, r, color) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+}
+function text(str, x, y, size, color, baseline) {
+  ctx.font = `bold ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = baseline || 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+}
+function polygon(points, color) {
+  ctx.fillStyle = color; ctx.beginPath();
+  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath(); ctx.fill();
+}
+
+function drawCourt() {
+  const goalTop = CY - GOAL_HEIGHT / 2;
+
+  // 壁と氷
+  ctx.fillStyle = COLOR.wall; ctx.fillRect(RX - 16, RY - 16, RW + 32, RH + 32);
+  ctx.fillStyle = COLOR.ice; ctx.fillRect(RX, RY, RW, RH);
+
+  // 斜めに切った4つの角
+  [[RX, RY, 1, 1], [RR, RY, -1, 1], [RX, RB, 1, -1], [RR, RB, -1, -1]].forEach(([ox, oy, sx, sy]) => {
+    polygon([[ox, oy], [ox + sx * CORNER, oy], [ox, oy + sy * CORNER]], COLOR.wall);
+  });
+
+  // センターラインとサークル
+  ctx.strokeStyle = COLOR.line; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(CX, RY); ctx.lineTo(CX, RB); ctx.stroke();
+  ctx.beginPath(); ctx.arc(CX, CY, 90, 0, Math.PI * 2); ctx.stroke();
+  circle(CX, CY, 10, COLOR.line);
+
+  // ゴール前の半円
+  const crease = GOAL_HEIGHT / 2 + 20;
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = COLOR.player;
+  ctx.beginPath(); ctx.arc(RX, CY, crease, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+  ctx.strokeStyle = COLOR.cpu;
+  ctx.beginPath(); ctx.arc(RR, CY, crease, Math.PI / 2, Math.PI * 1.5); ctx.stroke();
+
+  // 得点(大きなうすい数字)
+  text(String(g.scorePlayer), CX - 200, CY + 78, 220, withAlpha(COLOR.player, 0.28), 'alphabetic');
+  text(String(g.scoreCpu), CX + 200, CY + 78, 220, withAlpha(COLOR.cpu, 0.28), 'alphabetic');
+
+  drawTimeBar();
+
+  // ゴール
+  ctx.fillStyle = COLOR.wall; ctx.fillRect(8, goalTop - 8, 62, GOAL_HEIGHT + 16);
+  ctx.fillStyle = COLOR.playerDark; ctx.fillRect(12, goalTop, 58, GOAL_HEIGHT);
+  ctx.fillStyle = COLOR.wall; ctx.fillRect(RR, goalTop - 8, 62, GOAL_HEIGHT + 16);
+  ctx.fillStyle = COLOR.cpuDark; ctx.fillRect(RR, goalTop, 58, GOAL_HEIGHT);
+}
+
+// 残り時間のバー。最後の10秒はオレンジ、延長戦は金色
+function drawTimeBar() {
+  const w = 460, h = 16, x = CX - w / 2, y = RY + 18;
+  ctx.fillStyle = COLOR.line; ctx.fillRect(x, y, w, h);
+  const total = g.inOvertime ? OVERTIME_TIME : MATCH_TIME;
+  const frac = clamp(g.timeLeft / total, 0, 1);
+  let color = COLOR.player;
+  if (g.inOvertime) color = COLOR.win;
+  else if (g.timeLeft <= 10) color = COLOR.puckRim;
+  ctx.fillStyle = color; ctx.fillRect(x, y, w * frac, h);
+}
+
+function drawDisc(x, y, r, body, rim) {
+  circle(x, y, r, rim);
+  circle(x, y, r * 0.82, body);
+  circle(x, y, r * 0.38, rim);
+  circle(x, y, r * 0.26, lighten(body, 0.25));
+}
+
+function drawButton(b) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 6;
+  ctx.fillStyle = COLOR.button;
+  ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 32); ctx.fill();
+  ctx.restore();
+}
+function starPoints(cx, cy, r) {
+  const pts = [];
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 === 0 ? r : r * 0.45;
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+  }
+  return pts;
+}
+
+function drawMenu() {
+  ctx.fillStyle = COLOR.overlay; ctx.fillRect(0, 0, W, H);
+  text('ホッケー', CX, 170, 140, '#fff');
+  text('レベルをえらんでね', CX, 275, 44, COLOR.line);
+  MENU_BUTTONS.forEach((b, i) => {
+    drawButton(b);
+    const cx = b.x + b.w / 2;
+    text(LEVEL_NAMES[i], cx, b.y + 48, 40, COLOR.buttonIcon);
+    const stars = i + 1, spacing = 78;
+    const first = cx - spacing * (stars - 1) / 2;
+    for (let s = 0; s < stars; s++) polygon(starPoints(first + spacing * s, b.y + 112, 36), COLOR.buttonIcon);
+  });
+}
+
+function drawOver() {
+  ctx.fillStyle = COLOR.overlay; ctx.fillRect(0, 0, W, H);
+  if (g.result === 'win') text('かち!', CX, 270, 190, COLOR.win);
+  else if (g.result === 'lose') text('まけ…', CX, 270, 190, COLOR.lose);
+  else text('ひきわけ', CX, 270, 170, '#fff');
+  text(`${g.scorePlayer} - ${g.scoreCpu}`, CX, 385, 64, '#fff');
+
+  const again = OVER_BUTTONS[0], home = OVER_BUTTONS[1];
+  drawButton(again);
+  const a = { x: again.x + again.w / 2, y: again.y + again.h / 2 };
+  polygon([[a.x - 26, a.y - 40], [a.x - 26, a.y + 40], [a.x + 40, a.y]], COLOR.buttonIcon);
+
+  drawButton(home);
+  const h = { x: home.x + home.w / 2, y: home.y + home.h / 2 };
+  polygon([[h.x, h.y - 44], [h.x - 50, h.y - 2], [h.x + 50, h.y - 2]], COLOR.buttonIcon);
+  ctx.fillStyle = COLOR.buttonIcon; ctx.fillRect(h.x - 34, h.y - 2, 68, 44);
+}
+
+function draw() {
+  ctx.fillStyle = COLOR.bg; ctx.fillRect(0, 0, W, H);
+  drawCourt();
+  drawDisc(g.puck.x, g.puck.y, PUCK_RADIUS, COLOR.puck, COLOR.puckRim);
+  drawDisc(g.player.x, g.player.y, MALLET_RADIUS, COLOR.player, COLOR.playerDark);
+  drawDisc(g.cpu.x, g.cpu.y, MALLET_RADIUS, COLOR.cpu, COLOR.cpuDark);
+
+  if (g.state === 'menu') drawMenu();
+  else if (g.state === 'goal') {
+    ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(0, 0, W, H);
+    text('ゴール!', CX, 360, 170, lighten(g.lastScorerIsPlayer ? COLOR.player : COLOR.cpu, 0.15));
+  } else if (g.state === 'extra') {
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(0, 0, W, H);
+    text('えんちょう!', CX, 360, 150, COLOR.win);
+  } else if (g.state === 'over') drawOver();
+}
+
+// ====================================================================
+// 画面サイズへのあわせ方と、ゲームループ
+// ====================================================================
+function resize() {
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const dpr = window.devicePixelRatio || 1;
+  canvas.style.width = Math.floor(W * scale) + 'px';
+  canvas.style.height = Math.floor(H * scale) + 'px';
+  canvas.width = Math.round(W * scale * dpr);
+  canvas.height = Math.round(H * scale * dpr);
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+resize();
+
+const DT = 1 / 60;
+let last = performance.now(), acc = 0;
+function frame(now) {
+  acc += Math.min((now - last) / 1000, 0.25);
+  last = now;
+  let n = 0;
+  while (acc >= DT && n < 10) { update(DT); acc -= DT; n++; }
+  if (n === 10) acc = 0;
+  draw();
+  requestAnimationFrame(frame);
+}
+
+resetPositions(true);
+requestAnimationFrame(frame);
+
+// 動作確認用(ゲームの外から状態を見られるようにする)
+window.hockey = { g, update, startGame, onGoal, DIFFICULTIES, MENU_BUTTONS, OVER_BUTTONS };
+})();
+</script>
+</body>
+</html>
