@@ -1,0 +1,9 @@
+# Godot
+.godot/
+*.translation
+
+# Web書き出しの出力先
+build/
+
+# 書き出しの認証情報
+export_credentials.cfg
