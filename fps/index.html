@@ -19,7 +19,7 @@ canvas{display:block;touch-action:none;background:#000}
 (function(){
 'use strict';
 const W=960,H=540,NCOL=320,CW=W/NCOL,FOVK=0.66;
-const MAX_HP=5,BULLET_SPEED=4.0,PLAYER_COOL=0.45,PLAYER_SPEED=3.0,TURN_SPEED=2.4;
+const MAX_HP=5,BULLET_SPEED=4.0,PLAYER_COOL=1.0,PLAYER_SPEED=3.0,TURN_SPEED=2.4;
 const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
 canvas.width=W;canvas.height=H;
 function resize(){const s=Math.min(innerWidth/W,innerHeight/H);canvas.style.width=W*s+'px';canvas.style.height=H*s+'px';}
@@ -89,7 +89,7 @@ const g={state:'menu',level:1,t:0,count:0,endT:0,winner:null,hitMark:0,shake:0,b
 try{const v=parseInt(localStorage.getItem('fpsLevel'));if(v>=0&&v<3)g.level=v;}catch(_){}
 const clock={now:()=>performance.now()};
 function newMatch(){
-  g.p={x:1.5,y:1.5,a:Math.PI/4,hp:MAX_HP,cool:0,vx:0,vy:0,flash:0,bob:0,recoil:0};
+  g.p={x:1.5,y:1.5,a:Math.PI/4,hp:MAX_HP,cool:PLAYER_COOL,vx:0,vy:0,flash:0,bob:0,recoil:0};
   g.e={x:14.5,y:14.5,a:-Math.PI*3/4,hp:MAX_HP,cool:1.2,strafeDir:1,strafeT:1,flash:0,sees:false,pathT:0,tx:14.5,ty:14.5,vx:0,vy:0};
   g.bullets=[];g.parts=[];g.endT=0;g.winner=null;g.hitMark=0;g.shake=0;g.count=3.2;g.state='ready';}
 function startGame(){newMatch();}
@@ -97,7 +97,7 @@ function startGame(){newMatch();}
 /* ---------- input ---------- */
 const keys={};const ptrs=new Map();let touchMode=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const PAD={up:{x:140,y:360,r:50},down:{x:140,y:468,r:50},left:{x:46,y:414,r:50},right:{x:234,y:414,r:50}};
-const FIRE={x:845,y:425,r:88};
+const TURN_L={x:740,y:430,r:62},TURN_R={x:880,y:430,r:62};
 const HOME={x:880,y:20,w:60,h:60};
 const MENU_LV=[0,1,2].map(i=>({x:200+i*190,y:300,w:180,h:80}));
 const MENU_START={x:330,y:410,w:300,h:100};
@@ -138,16 +138,16 @@ function update(dt){
   // player
   if(playing){
     const k=keys;let tr=0,fw=0,st=0;
-    if(k.KeyA||k.ArrowLeft||held(PAD.left))tr-=1;if(k.KeyD||k.ArrowRight||held(PAD.right))tr+=1;
+    if(k.ArrowLeft||held(TURN_L))tr-=1;if(k.ArrowRight||held(TURN_R))tr+=1;
     if(k.KeyW||k.ArrowUp||held(PAD.up))fw+=1;if(k.KeyS||k.ArrowDown||held(PAD.down))fw-=1;
-    if(k.KeyQ)st-=1;if(k.KeyE)st+=1;
+    if(k.KeyA||held(PAD.left))st-=1;if(k.KeyD||held(PAD.right))st+=1;
     p.a+=tr*TURN_SPEED*dt;
     const ox=p.x,oy=p.y,ca=Math.cos(p.a),sa=Math.sin(p.a);
     const sp=PLAYER_SPEED*(fw<0?0.7:1);
     move(p,(ca*fw+(-sa)*st)*sp*dt,(sa*fw+ca*st)*sp*dt,0.22);
     p.vx=(p.x-ox)/dt;p.vy=(p.y-oy)/dt;if(fw||st)p.bob+=dt*9;
     p.cool-=dt;
-    if((k.Space||held(FIRE))&&p.cool<=0){fire('p',p.x,p.y,p.a);p.cool=PLAYER_COOL;p.recoil=1;}
+    if(p.cool<=0){fire('p',p.x,p.y,p.a);p.cool=PLAYER_COOL;p.recoil=1;}
     enemyAI(dt,L);
   }
   // bullets
@@ -258,6 +258,8 @@ function drawHUD(){
   txt('てき',22,62,22,'#fff','#000','left');for(let i=0;i<MAX_HP;i++)heart(130+i*36,64,17,i<e.hp,'#ffa030');
   // crosshair
   ctx.strokeStyle='rgba(255,255,255,.85)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(W/2-12,H/2);ctx.lineTo(W/2-4,H/2);ctx.moveTo(W/2+4,H/2);ctx.lineTo(W/2+12,H/2);ctx.moveTo(W/2,H/2-12);ctx.lineTo(W/2,H/2-4);ctx.moveTo(W/2,H/2+4);ctx.lineTo(W/2,H/2+12);ctx.stroke();
+  if(g.state==='play'){const f=Math.max(0,Math.min(1,1-p.cool/PLAYER_COOL)),r=44-38*f;ctx.beginPath();ctx.arc(W/2,H/2,r,0,7);
+    ctx.fillStyle=`rgba(255,226,74,${0.08+0.7*f})`;ctx.fill();ctx.lineWidth=2+3*f;ctx.strokeStyle=`rgba(255,160,0,${0.3+0.7*f})`;ctx.stroke();}
   if(g.hitMark>0)txt('ヒット!',W/2,H/2-60,34,'#ffe94a','#a40');
   // arrow
   if(e.hp>0){const rel=normA(Math.atan2(e.y-p.y,e.x-p.x)-p.a);const seen=los(p.x,p.y,e.x,e.y)&&Math.abs(rel)<Math.atan(FOVK)*0.95;
@@ -268,7 +270,7 @@ function drawHUD(){
 function homeBtn(){rrect(HOME.x,HOME.y,HOME.w,HOME.h,14,'rgba(0,0,0,.45)');ctx.fillStyle='#fff';ctx.beginPath();const cx=HOME.x+30,cy=HOME.y+30;ctx.moveTo(cx,cy-16);ctx.lineTo(cx+18,cy);ctx.lineTo(cx+12,cy);ctx.lineTo(cx+12,cy+14);ctx.lineTo(cx-12,cy+14);ctx.lineTo(cx-12,cy);ctx.lineTo(cx-18,cy);ctx.fill();}
 function drawTouch(){if(!touchMode)return;
   const b=(c,label,on)=>{ctx.beginPath();ctx.arc(c.x,c.y,c.r,0,7);ctx.fillStyle=on?'rgba(255,255,255,.45)':'rgba(255,255,255,.22)';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='rgba(255,255,255,.5)';ctx.stroke();txt(label,c.x,c.y,c.r*0.7,'#fff','rgba(0,0,0,.5)');};
-  b(PAD.up,'▲',held(PAD.up));b(PAD.down,'▼',held(PAD.down));b(PAD.left,'◀',held(PAD.left));b(PAD.right,'▶',held(PAD.right));b(FIRE,'うつ',held(FIRE));}
+  b(PAD.up,'▲',held(PAD.up));b(PAD.down,'▼',held(PAD.down));b(PAD.left,'◀',held(PAD.left));b(PAD.right,'▶',held(PAD.right));b(TURN_L,'⟲',held(TURN_L));b(TURN_R,'⟳',held(TURN_R));txt('むきを かえる',810,510,20,'#fff','rgba(0,0,0,.6)');txt('いどう',140,525,20,'#fff','rgba(0,0,0,.6)');}
 function button(b,label,fill,size){rrect(b.x,b.y+6,b.w,b.h,24,'rgba(0,0,0,.4)');rrect(b.x,b.y,b.w,b.h,24,fill);txt(label,b.x+b.w/2,b.y+b.h/2+2,size||44,'#fff','#7a3a00');}
 function render(){
   ctx.save();
@@ -277,7 +279,7 @@ function render(){
     txt('てきを うちぬけ! 5かい あたると まけ',W/2,252,26,'#cfe',null);
     LEVELS.forEach((L,i)=>{const b=MENU_LV[i];rrect(b.x,b.y,b.w,b.h,20,i===g.level?'#ffb020':'rgba(255,255,255,.18)');txt(L.name,b.x+b.w/2,b.y+b.h/2,30,'#fff',i===g.level?'#7a3a00':'#000');});
     button(MENU_START,'スタート','#2fb34a',50);
-    txt('WASD:うごく  スペース:うつ',W/2,H-18,22,'#ddd','#000');
+    txt('WASD:いどう  ←→:むきを かえる  たまは じどうで でるよ',W/2,H-18,22,'#ddd','#000');
     homeBtn();ctx.restore();return;}
   let ox=0,oy=0;if(g.shake>0){ox=(Math.random()-0.5)*14*g.shake/0.3;oy=(Math.random()-0.5)*10*g.shake/0.3;}
   ctx.translate(ox,oy);
@@ -297,7 +299,7 @@ function render(){
 let last=performance.now(),acc=0;
 function frame(ts){const dt=Math.min(0.1,(ts-last)/1000);last=ts;acc+=dt;while(acc>=1/60){update(1/60);acc-=1/60;}render();requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
-window.fps={g,update,render,startGame,LEVELS,MAP,PAD,FIRE,MENU_LV,MENU_START,END_BTN,HOME,keys,los,MAX_HP,newMatch};
+window.fps={g,update,render,startGame,LEVELS,MAP,PAD,TURN_L,TURN_R,MENU_LV,MENU_START,END_BTN,HOME,keys,los,MAX_HP,PLAYER_COOL,newMatch};
 })();
 </script>
 </body>
