@@ -35,6 +35,7 @@
 | `hockey/` | ホッケー対戦(横向き) | [docs/game-policy.md](docs/game-policy.md) |
 | `shooter/` | 縦画面シューティング(縦向き) | [docs/shooter.md](docs/shooter.md) |
 | `sword/` | 横画面の剣バトル(はやおし対戦) | [docs/sword.md](docs/sword.md) |
+| `fps/` | 横画面の3Dガンバトル(DOOM風・CPU対戦) | [docs/fps.md](docs/fps.md) |
 
 ## 技術ルール
 
