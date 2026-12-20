@@ -84,7 +84,7 @@ const LEVELS=[
  {name:'かんたん',speed:1.3,turn:1.6,cool:1.9,err:0.30,lead:0,dodge:0,path:0},
  {name:'ふつう',speed:2.0,turn:2.8,cool:1.15,err:0.12,lead:0.5,dodge:0.45,path:2.0},
  {name:'むずかしい',speed:2.6,turn:4.2,cool:0.8,err:0.04,lead:1,dodge:0.85,path:0.7}];
-const g={state:'menu',level:1,t:0,count:0,endT:0,winner:null,hitMark:0,shake:0,bullets:[],parts:[],menuA:0,
+const g={state:'menu',level:1,t:0,count:0,endT:0,winner:null,hitMark:0,shake:0,bullets:[],parts:[],menuA:0,look:0,
   p:null,e:null};
 try{const v=parseInt(localStorage.getItem('fpsLevel'));if(v>=0&&v<3)g.level=v;}catch(_){}
 const clock={now:()=>performance.now()};
@@ -95,6 +95,7 @@ function newMatch(){
 function startGame(){newMatch();}
 
 /* ---------- input ---------- */
+const SENS_M=0.0035,SENS_T=0.0055;const lookPtr=new Map();const locked=()=>document.pointerLockElement===canvas;
 const keys={};const ptrs=new Map();let touchMode=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const PAD={up:{x:140,y:360,r:50},down:{x:140,y:468,r:50},left:{x:46,y:414,r:50},right:{x:234,y:414,r:50}};
 const TURN_L={x:740,y:430,r:62},TURN_R={x:880,y:430,r:62};
@@ -107,9 +108,14 @@ function inC(p,c){return Math.hypot(p.x-c.x,p.y-c.y)<=c.r+10;}
 function held(c){for(const p of ptrs.values())if(inC(p,c))return true;return false;}
 function pt(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};}
 canvas.addEventListener('pointerdown',e=>{e.preventDefault();const p=pt(e);if(e.pointerType==='touch')touchMode=true;try{canvas.setPointerCapture(e.pointerId);}catch(_){}
-  ptrs.set(e.pointerId,p);click(p);});
-canvas.addEventListener('pointermove',e=>{if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,pt(e));});
-const up=e=>ptrs.delete(e.pointerId);canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+  ptrs.set(e.pointerId,p);click(p);
+  if(e.pointerType==='touch'&&(g.state==='play'||g.state==='ready')&&p.x>W/2&&!inC(p,TURN_L)&&!inC(p,TURN_R)&&!inR(p,HOME))lookPtr.set(e.pointerId,{x:p.x});
+  if(e.pointerType==='mouse'&&(g.state==='play'||g.state==='ready')&&!locked()){try{const r=canvas.requestPointerLock();if(r&&r.catch)r.catch(()=>{});}catch(_){}}});
+canvas.addEventListener('pointermove',e=>{if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,pt(e));
+  const sc=W/canvas.getBoundingClientRect().width;
+  if(e.pointerType==='mouse'){if(locked()||(e.buttons&1))if(Math.abs(e.movementX)<300)g.look+=e.movementX*sc*SENS_M;}
+  else if(lookPtr.has(e.pointerId)){const l=lookPtr.get(e.pointerId),x=pt(e).x;g.look+=(x-l.x)*SENS_T;l.x=x;}});
+const up=e=>{ptrs.delete(e.pointerId);lookPtr.delete(e.pointerId);};canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
 addEventListener('keydown',e=>{keys[e.code]=true;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
   if(g.state==='menu'){if(e.code==='Enter'||e.code==='Space')startGame();if(e.code==='Digit1')setLv(0);if(e.code==='Digit2')setLv(1);if(e.code==='Digit3')setLv(2);}
   else if(g.state==='end'&&g.endT>1.5&&(e.code==='Enter'))startGame();});
@@ -126,6 +132,8 @@ function fire(owner,x,y,a){g.bullets.push({x:x+Math.cos(a)*0.4,y:y+Math.sin(a)*0
 function burst(x,y,n,col,sp){for(let i=0;i<n;i++){const a=Math.random()*7,s=(0.5+Math.random())*sp;g.parts.push({x,y,z:0.5,vx:Math.cos(a)*s,vy:Math.sin(a)*s,vz:(Math.random()-0.3)*2,life:0.6+Math.random()*0.5,col});}}
 function update(dt){
   g.t+=dt;g.menuA+=dt*0.25;
+  if(g.state!=='play')g.look=0;
+  if((g.state==='menu'||g.state==='end')&&locked())document.exitPointerLock();
   if(g.state==='menu')return;
   const p=g.p,e=g.e,L=LEVELS[g.level];
   if(g.state==='ready'){g.count-=dt;if(g.count<=0){g.state='play';}}
@@ -141,14 +149,14 @@ function update(dt){
     if(k.ArrowLeft||held(TURN_L))tr-=1;if(k.ArrowRight||held(TURN_R))tr+=1;
     if(k.KeyW||k.ArrowUp||held(PAD.up))fw+=1;if(k.KeyS||k.ArrowDown||held(PAD.down))fw-=1;
     if(k.KeyA||held(PAD.left))st-=1;if(k.KeyD||held(PAD.right))st+=1;
-    p.a+=tr*TURN_SPEED*dt;
+    p.a+=tr*TURN_SPEED*dt+g.look;
     const ox=p.x,oy=p.y,ca=Math.cos(p.a),sa=Math.sin(p.a);
     const sp=PLAYER_SPEED*(fw<0?0.7:1);
     move(p,(ca*fw+(-sa)*st)*sp*dt,(sa*fw+ca*st)*sp*dt,0.22);
     p.vx=(p.x-ox)/dt;p.vy=(p.y-oy)/dt;if(fw||st)p.bob+=dt*9;
     p.cool-=dt;
     if(p.cool<=0){fire('p',p.x,p.y,p.a);p.cool=PLAYER_COOL;p.recoil=1;}
-    enemyAI(dt,L);
+    g.look=0;enemyAI(dt,L);
   }
   // bullets
   for(const b of g.bullets){b.x+=b.dx*BULLET_SPEED*dt;b.y+=b.dy*BULLET_SPEED*dt;
@@ -279,7 +287,7 @@ function render(){
     txt('てきを うちぬけ! 5かい あたると まけ',W/2,252,26,'#cfe',null);
     LEVELS.forEach((L,i)=>{const b=MENU_LV[i];rrect(b.x,b.y,b.w,b.h,20,i===g.level?'#ffb020':'rgba(255,255,255,.18)');txt(L.name,b.x+b.w/2,b.y+b.h/2,30,'#fff',i===g.level?'#7a3a00':'#000');});
     button(MENU_START,'スタート','#2fb34a',50);
-    txt('WASD:いどう  ←→:むきを かえる  たまは じどうで でるよ',W/2,H-18,22,'#ddd','#000');
+    txt('WASD:いどう  ←→かマウス:むきを かえる  たまは じどうで でるよ',W/2,H-18,22,'#ddd','#000');
     homeBtn();ctx.restore();return;}
   let ox=0,oy=0;if(g.shake>0){ox=(Math.random()-0.5)*14*g.shake/0.3;oy=(Math.random()-0.5)*10*g.shake/0.3;}
   ctx.translate(ox,oy);
@@ -288,6 +296,7 @@ function render(){
   ctx.setTransform(1,0,0,1,0,0);
   if(g.p.flash>0){ctx.fillStyle=`rgba(255,0,0,${g.p.flash*0.9})`;ctx.fillRect(0,0,W,H);}
   drawHUD();drawTouch();
+  if(!touchMode&&!locked()&&(g.state==='play'||g.state==='ready'))txt('クリックで マウスで むきを かえられるよ (Escで やめる)',W/2,H-16,20,'#fff','rgba(0,0,0,.7)');
   if(g.state==='ready'){const n=Math.ceil(g.count-0.2);txt(n>0?String(n):'スタート!',W/2,H/2-70,n>0?130:90,'#ffe14a','#a40');}
   if(g.state==='end'){const a=Math.min(1,g.endT/1.0);ctx.fillStyle=`rgba(0,0,0,${0.5*a})`;ctx.fillRect(0,0,W,H);
     if(g.endT>0.5){const win=g.winner==='p';txt(win?'かった!!':'まけた…',W/2,200,win?130:120,win?'#ffe14a':'#9cf',win?'#a40':'#124');}
