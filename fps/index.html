@@ -19,7 +19,7 @@ canvas{display:block;touch-action:none;background:#000}
 (function(){
 'use strict';
 const W=960,H=540,NCOL=320,CW=W/NCOL,FOVK=0.66;
-const MAX_HP=5,BULLET_SPEED=4.0,PLAYER_COOL=1.0,PLAYER_SPEED=3.0,TURN_SPEED=2.4;
+const MAX_HP=5,BULLET_SPEED=4.5,PLAYER_COOL=1.0,PLAYER_SPEED=2.6,TURN_SPEED=2.4;
 const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
 canvas.width=W;canvas.height=H;
 function resize(){const s=Math.min(innerWidth/W,innerHeight/H);canvas.style.width=W*s+'px';canvas.style.height=H*s+'px';}
@@ -95,7 +95,7 @@ function newMatch(){
 function startGame(){newMatch();}
 
 /* ---------- input ---------- */
-const SENS_M=0.0035,SENS_T=0.0055;const lookPtr=new Map();const locked=()=>document.pointerLockElement===canvas;
+const SENS_M=0.0026,SENS_T=0.0055;const lookPtr=new Map();const locked=()=>document.pointerLockElement===canvas;
 const keys={};const ptrs=new Map();let touchMode=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const PAD={up:{x:140,y:360,r:50},down:{x:140,y:468,r:50},left:{x:46,y:414,r:50},right:{x:234,y:414,r:50}};
 const TURN_L={x:740,y:430,r:62},TURN_R={x:880,y:430,r:62};
@@ -270,7 +270,7 @@ function drawHUD(){
     ctx.fillStyle=`rgba(255,226,74,${0.08+0.7*f})`;ctx.fill();ctx.lineWidth=2+3*f;ctx.strokeStyle=`rgba(255,160,0,${0.3+0.7*f})`;ctx.stroke();}
   if(g.hitMark>0)txt('ヒット!',W/2,H/2-60,34,'#ffe94a','#a40');
   // arrow
-  if(e.hp>0){const rel=normA(Math.atan2(e.y-p.y,e.x-p.x)-p.a);const seen=los(p.x,p.y,e.x,e.y)&&Math.abs(rel)<Math.atan(FOVK)*0.95;
+  if(e.hp>0){const rel=normA(Math.atan2(e.y-p.y,e.x-p.x)-p.a);const seen=Math.abs(rel)<Math.atan(FOVK)+0.12; // 正面(視野角+少し)なら壁越しでも矢印は出さない
     g.arrowDir=0;if(!seen){g.arrowDir=rel>0?1:-1;arrow(g.arrowDir);}}
   // home
   homeBtn();
