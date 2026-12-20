@@ -75,6 +75,12 @@ const COLOR = {
   button: '#fbbf24', buttonIcon: '#7c2d12', overlay: 'rgba(11,19,48,0.82)',
   win: '#fde047', lose: '#93c5fd', text: '#bfdbfe',
 };
+// 敵の見た目(レベルが上がるほど、トゲが増えて、こわい色になる)
+const ENEMY_LOOKS = [
+  { body: '#22c55e', dark: '#14532d', glow: '#4ade80', spikes: 0 },
+  { body: '#a855f7', dark: '#3b0764', glow: '#d8b4fe', spikes: 2 },
+  { body: '#ef4444', dark: '#450a0a', glow: '#fca5a5', spikes: 4 },
+];
 const FONT = '"Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif';
 
 // ====================================================================
@@ -131,7 +137,7 @@ function burst(x, y, color) {
 function hit(ship, isPlayer) {
   ship.hp--;
   ship.inv = INVINCIBLE_TIME;
-  burst(ship.x, ship.y, isPlayer ? COLOR.player : COLOR.enemy);
+  burst(ship.x, ship.y, isPlayer ? COLOR.playerBullet : ENEMY_LOOKS[g.level].glow);
   if (isPlayer) g.shake = 0.3;
   if (ship.hp <= 0) {
     // 同時にたおれたときは、プレイヤーの勝ちにする
@@ -295,23 +301,120 @@ function drawButton(b) {
   ctx.restore();
 }
 
-// 機体。s = 1 なら上向き(自分)、s = -1 なら下向き(敵)
-function drawShip(ship, s, body, dark) {
-  if (ship.inv > 0 && Math.floor(ship.inv * 10) % 2 === 0) return;   // あたった直後は点滅
-  const x = ship.x, y = ship.y;
-  const flame = 18 + Math.random() * 10;
-  polygon([[x - 14, y + 34 * s], [x + 14, y + 34 * s], [x, y + (34 + flame) * s]], '#fbbf24');
-  polygon([[x, y - 54 * s], [x - 46, y + 38 * s], [x, y + 20 * s], [x + 46, y + 38 * s]], dark);
-  polygon([[x, y - 54 * s], [x - 34, y + 30 * s], [x, y + 16 * s], [x + 34, y + 30 * s]], body);
-  circle(x, y - 6 * s, 13, '#e0f2fe');
-  circle(x, y - 6 * s, 7, dark);
+// 左右対称の図形(右半分の点を書くと、左半分も同じ形で描く)
+function sidePoly(points, fill, stroke) {
+  for (const m of [1, -1]) {
+    ctx.beginPath();
+    points.forEach(([x, y], i) => (i ? ctx.lineTo(m * x, y) : ctx.moveTo(m * x, y)));
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.stroke(); }
+  }
+}
+
+// エンジンのほのお(ゆらゆら動く)
+function drawFlames(xs, topY, length, c1, c2) {
+  const flick = length + Math.random() * 16;
+  for (const x of xs) {
+    const grad = ctx.createLinearGradient(0, topY, 0, topY + flick);
+    grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.3, c1); grad.addColorStop(0.75, c2); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.moveTo(x - 9, topY); ctx.lineTo(x, topY + flick); ctx.lineTo(x + 9, topY); ctx.fill();
+  }
+}
+
+function blinking(ship) { return ship.inv > 0 && Math.floor(ship.inv * 10) % 2 === 0; }   // あたった直後は点滅
+
+// 自分: 青いジェット戦闘機(上向き)。すっと伸びた機首、後ろにひいた翼、2つのエンジン、黄色い星のマーク
+function drawPlayerShip(ship) {
+  if (blinking(ship)) return;
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  drawFlames([-20, 20], 38, 30, '#fde047', '#38bdf8');
+  ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 24;
+  sidePoly([[12, -8], [70, 36], [64, 52], [16, 34]], '#1e3a8a', '#67e8f9');         // 主翼
+  sidePoly([[10, 20], [36, 54], [28, 56], [10, 44]], '#1d4ed8', '#67e8f9');         // 尾翼
+  ctx.shadowBlur = 0;
+  sidePoly([[16, 14], [30, 30], [22, 32], [14, 26]], '#0f172a', null);               // エンジンの穴
+  // 胴体
+  const body = ctx.createLinearGradient(-20, 0, 20, 0);
+  body.addColorStop(0, '#1d4ed8'); body.addColorStop(0.5, '#93c5fd'); body.addColorStop(1, '#1d4ed8');
+  ctx.fillStyle = body; ctx.strokeStyle = '#dbeafe'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -66); ctx.lineTo(14, -26); ctx.lineTo(19, 22); ctx.lineTo(11, 46); ctx.lineTo(0, 38);
+  ctx.lineTo(-11, 46); ctx.lineTo(-19, 22); ctx.lineTo(-14, -26); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // 黄色いライン
+  ctx.fillStyle = '#fde047'; ctx.fillRect(-3, 6, 6, 28);
+  // 翼の星マーク
+  for (const m of [1, -1]) polygon(starPoints(m * 40, 34, 9).map(([x, y]) => [x, y]), '#fde047');
+  // コックピット
+  const cock = ctx.createLinearGradient(0, -40, 0, -4);
+  cock.addColorStop(0, '#e0f2fe'); cock.addColorStop(1, '#0369a1');
+  ctx.fillStyle = cock;
+  ctx.beginPath(); ctx.ellipse(0, -20, 9, 18, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.beginPath(); ctx.ellipse(-3, -26, 2.5, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// 敵: トゲとツノのある、こわい宇宙船(下向き)。目がひかる。レベルで色とトゲの数がかわる
+function drawEnemyShip(ship, look) {
+  if (blinking(ship)) return;
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.scale(1, -1);
+  drawFlames([-18, 18], 30, 26, '#fb923c', look.glow);
+  ctx.shadowColor = look.glow; ctx.shadowBlur = 24;
+  // コウモリのような翼
+  sidePoly([[20, -24], [62, -44], [84, -8], [72, 40], [54, 24], [46, 46], [26, 30]], look.dark, look.glow);
+  // 翼のトゲ(レベルが上がると増える)
+  for (let i = 0; i < look.spikes; i++) {
+    const y0 = -34 + i * 20, x0 = 70 + (i % 2) * 4;
+    sidePoly([[x0, y0], [x0 + 28, y0 + 10], [x0, y0 + 20]], look.glow, null);
+  }
+  // 頭のツノ
+  sidePoly([[8, -46], [24, -86], [20, -38]], look.glow, null);
+  ctx.shadowBlur = 0;
+  // 胴体
+  const body = ctx.createLinearGradient(-24, 0, 24, 0);
+  body.addColorStop(0, look.dark); body.addColorStop(0.5, look.body); body.addColorStop(1, look.dark);
+  ctx.fillStyle = body; ctx.strokeStyle = look.glow; ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -62); ctx.lineTo(24, -32); ctx.lineTo(28, 14); ctx.lineTo(15, 42); ctx.lineTo(0, 32);
+  ctx.lineTo(-15, 42); ctx.lineTo(-28, 14); ctx.lineTo(-24, -32); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // 光る目(ななめで、おこった顔)
+  ctx.shadowColor = '#fde047'; ctx.shadowBlur = 16;
+  sidePoly([[3, -16], [24, -6], [21, 2], [3, -6]], '#fde047', null);
+  ctx.shadowBlur = 0;
+  // おなかのコア
+  ctx.shadowColor = look.glow; ctx.shadowBlur = 14;
+  circle(0, 20, 7, look.glow);
+  ctx.restore();
 }
 
 function drawBullet(b) {
-  const c = b.owner === 'p' ? COLOR.playerBullet : COLOR.enemyBullet;
-  ctx.globalAlpha = 0.35; circle(b.x, b.y, BULLET_R * 1.9, c); ctx.globalAlpha = 1;
-  circle(b.x, b.y, BULLET_R, c);
-  circle(b.x, b.y, BULLET_R * 0.5, '#fff');
+  if (b.owner === 'p') {
+    // レーザー(細長く光る)
+    ctx.save();
+    ctx.shadowColor = COLOR.playerBullet; ctx.shadowBlur = 18;
+    const grad = ctx.createLinearGradient(0, b.y - 26, 0, b.y + 18);
+    grad.addColorStop(0, '#ffffff'); grad.addColorStop(1, COLOR.playerBullet);
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.roundRect(b.x - 5.5, b.y - 26, 11, 44, 6); ctx.fill();
+    ctx.restore();
+  } else {
+    // プラズマ弾(光るたま)
+    const look = ENEMY_LOOKS[g.level];
+    ctx.save();
+    ctx.shadowColor = look.glow; ctx.shadowBlur = 20;
+    const grad = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, BULLET_R * 1.5);
+    grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.4, look.glow); grad.addColorStop(1, look.body);
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(b.x, b.y, BULLET_R * 1.4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 }
 
 function drawHearts(hp, x0, y, color) {
@@ -368,8 +471,8 @@ function draw() {
 
   g.bullets.forEach(drawBullet);
   if (g.state !== 'menu') {
-    if (g.enemy.hp > 0) drawShip(g.enemy, -1, COLOR.enemy, COLOR.enemyDark);
-    if (g.player.hp > 0) drawShip(g.player, 1, COLOR.player, COLOR.playerDark);
+    if (g.enemy.hp > 0) drawEnemyShip(g.enemy, ENEMY_LOOKS[g.level]);
+    if (g.player.hp > 0) drawPlayerShip(g.player);
   }
   g.particles.forEach(q => {
     ctx.globalAlpha = clamp(q.life / q.max, 0, 1); circle(q.x, q.y, 6, q.color);
