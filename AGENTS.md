@@ -4,7 +4,7 @@
 
 ## プロジェクト概要
 
-- 子供用ゲーム。公開版は HTML5(Canvas + JavaScript)で、`index.html` 1枚で動く
+- 子供用ゲーム。公開版は HTML5(Canvas + JavaScript)で、ゲームごとにフォルダを分け、それぞれ `index.html` 1枚で動く(ホッケーは `hockey/index.html`)
 - ブラウザとスマホで遊べる。GitHub Pages で公開する
 - `project.godot` や `scripts/`、`scenes/` は、最初に作った Godot 4.7.2 版(試作)。公開版には使わない
 - リポジトリ: zephon00/childgame1
@@ -28,9 +28,18 @@
 
 - 停止フック(未コミット・未pushの通知)への返答は、1〜2文で簡潔にする
 
+## ゲーム一覧
+
+| フォルダ | ゲーム | 仕様 |
+| --- | --- | --- |
+| `hockey/` | ホッケー対戦(横向き) | [docs/game-policy.md](docs/game-policy.md) |
+| `shooter/` | 縦画面シューティング(縦向き) | [docs/shooter.md](docs/shooter.md) |
+
 ## 技術ルール
 
-- 公開版: `index.html` 1枚(外部ライブラリなし、画像なし)
+- 公開版: ゲームごとに `<ゲーム名>/index.html` 1枚(外部ライブラリなし、画像なし)。ルートの `index.html` は、各ゲームへのリンクを並べた入口のページ
+- ファイルの指定は相対パス(`./`、`../`)にする。`/` から始めるとGitHub Pagesで見つからない
+- ブラウザの保存(`localStorage`)は、ゲームごとに名前を分ける(例: `hockeyTimeLimit`)
 - 入力: pointer イベントでマウスとタッチを共通に扱う。タップ・ドラッグ中心の操作にする
 - 画面: 横向き固定。論理サイズ 1280×720 を、画面に合わせて拡大縮小する。縦向きのときは「よこむきにしてね」を出す
 - 更新: 1/60 秒の固定刻みで動かす(画面のリフレッシュレートに依存させない)
