@@ -52,14 +52,21 @@ const MALLET_BOUNCE = 0.9;
 const PLAYER_SPEED = 2000;
 const SUBSTEPS = 4;
 
-const MATCH_TIME = 120;                         // 試合時間(秒)
+const TIME_OPTIONS = [60, 120, 0];              // 試合時間(秒)。0 は無制限
+const UNLIMITED_WIN_SCORE = 5;                  // 無制限のときは、先にこの点数を取った方の勝ち
 const OVERTIME_TIME = 30;                       // 延長戦(秒)
 const GOAL_PAUSE = 1.4;
 const EXTRA_PAUSE = 1.6;
 
-const MENU_BUTTONS = [
-  { x: 340, y: 340, w: 260, h: 170 },
-  { x: 680, y: 340, w: 260, h: 170 },
+const TIME_BUTTONS = [
+  { x: 310, y: 195, w: 200, h: 90 },
+  { x: 540, y: 195, w: 200, h: 90 },
+  { x: 770, y: 195, w: 200, h: 90 },
+];
+const TIME_LABELS = ['60びょう', '120びょう', 'むせいげん'];
+const LEVEL_BUTTONS = [
+  { x: 340, y: 415, w: 260, h: 150 },
+  { x: 680, y: 415, w: 260, h: 150 },
 ];
 const OVER_BUTTONS = [
   { x: 400, y: 430, w: 220, h: 130 },
@@ -87,13 +94,26 @@ const FONT = '"Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", system-ui, san
 // ====================================================================
 // ゲームの状態
 // ====================================================================
+function loadTimeLimit() {
+  try {
+    const saved = localStorage.getItem('hockeyTimeLimit');
+    if (saved !== null && TIME_OPTIONS.includes(Number(saved))) return Number(saved);
+  } catch (e) { /* 保存できない環境では、毎回120秒から始める */ }
+  return 120;
+}
+function saveTimeLimit(v) {
+  try { localStorage.setItem('hockeyTimeLimit', String(v)); } catch (e) { /* 何もしない */ }
+}
+
 const g = {
   state: 'menu',            // menu / playing / goal / extra / over
   difficulty: 0,
   scorePlayer: 0, scoreCpu: 0,
   lastScorerIsPlayer: true,
   timer: 0,                 // ゴール・延長の演出時間
-  timeLeft: MATCH_TIME,
+  timeLimit: loadTimeLimit(),  // 60 / 120 / 0(無制限)
+  timeLeft: 120,
+  clockRunning: false,      // パックが動きはじめるまで、時間は止まっている
   inOvertime: false,
   result: 'win',            // win / lose / draw
   puck: { x: CX, y: CY, vx: 0, vy: 0 },
@@ -115,12 +135,13 @@ function resetPositions(puckOnPlayerSide) {
   const side = puckOnPlayerSide ? -1 : 1;
   g.puck.x = CX + side * 200; g.puck.y = CY;
   g.puck.vx = g.puck.vy = 0;
+  g.clockRunning = false;
 }
 
 function startGame(level) {
   g.difficulty = level;
   g.scorePlayer = 0; g.scoreCpu = 0;
-  g.timeLeft = MATCH_TIME;
+  g.timeLeft = g.timeLimit;
   g.inOvertime = false;
   g.dragging = false;
   resetPositions(true);
@@ -144,6 +165,7 @@ function onGoal(playerScored) {
 
 function finishGoal() {
   if (g.inOvertime) { endGame(); return; }       // 延長戦は先に点を取った方の勝ち
+  if (g.timeLimit === 0 && Math.max(g.scorePlayer, g.scoreCpu) >= UNLIMITED_WIN_SCORE) { endGame(); return; }
   resetPositions(!g.lastScorerIsPlayer);          // 点を取られた側にパックを置く
   g.state = 'playing';
 }
@@ -174,7 +196,8 @@ canvas.addEventListener('pointerdown', (e) => {
   if (g.pointerId !== null) return;
   const p = toField(e);
   if (g.state === 'menu') {
-    MENU_BUTTONS.forEach((b, i) => { if (inRect(p, b)) startGame(i); });
+    TIME_BUTTONS.forEach((b, i) => { if (inRect(p, b)) { g.timeLimit = TIME_OPTIONS[i]; saveTimeLimit(g.timeLimit); } });
+    LEVEL_BUTTONS.forEach((b, i) => { if (inRect(p, b)) startGame(i); });
   } else if (g.state === 'playing') {
     g.pointerId = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
@@ -374,8 +397,12 @@ function update(dt) {
       if (g.state !== 'playing') break;
     }
     if (g.state === 'playing') {
-      g.timeLeft = Math.max(g.timeLeft - dt, 0);
-      if (g.timeLeft <= 0) onTimeUp();
+      // パックが動きはじめるまでは、時間を進めない(打たずに待って勝つのを防ぐ)
+      if (!g.clockRunning && Math.hypot(g.puck.vx, g.puck.vy) > 10) g.clockRunning = true;
+      if (g.clockRunning && (g.inOvertime || g.timeLimit > 0)) {
+        g.timeLeft = Math.max(g.timeLeft - dt, 0);
+        if (g.timeLeft <= 0) onTimeUp();
+      }
     }
   } else if (g.state === 'goal') {
     g.timer -= dt;
@@ -455,14 +482,23 @@ function drawCourt() {
 
 // 残り時間のバー。最後の10秒はオレンジ、延長戦は金色
 function drawTimeBar() {
+  if (g.state === 'menu') return;                    // メニューの後ろには出さない
+  if (g.timeLimit === 0 && !g.inOvertime) {          // 無制限: バーのかわりに ∞ を出す
+    text('∞', CX, RY + 28, 44, COLOR.line);
+    return;
+  }
   const w = 460, h = 16, x = CX - w / 2, y = RY + 18;
+  ctx.save();
+  // 時間が止まっているあいだ(パックが動くまで)は、バーがゆっくり点滅する
+  if (g.state === 'playing' && !g.clockRunning) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(performance.now() / 160);
   ctx.fillStyle = COLOR.line; ctx.fillRect(x, y, w, h);
-  const total = g.inOvertime ? OVERTIME_TIME : MATCH_TIME;
+  const total = g.inOvertime ? OVERTIME_TIME : g.timeLimit;
   const frac = clamp(g.timeLeft / total, 0, 1);
   let color = COLOR.player;
   if (g.inOvertime) color = COLOR.win;
   else if (g.timeLeft <= 10) color = COLOR.puckRim;
   ctx.fillStyle = color; ctx.fillRect(x, y, w * frac, h);
+  ctx.restore();
 }
 
 function drawDisc(x, y, r, body, rim) {
@@ -491,15 +527,28 @@ function starPoints(cx, cy, r) {
 
 function drawMenu() {
   ctx.fillStyle = COLOR.overlay; ctx.fillRect(0, 0, W, H);
-  text('ホッケー', CX, 170, 140, '#fff');
-  text('レベルをえらんでね', CX, 275, 44, COLOR.line);
-  MENU_BUTTONS.forEach((b, i) => {
+  text('ホッケー', CX, 85, 100, '#fff');
+
+  text('じかん', CX, 168, 34, COLOR.line);
+  TIME_BUTTONS.forEach((b, i) => {
+    const selected = TIME_OPTIONS[i] === g.timeLimit;
+    if (selected) drawButton(b);
+    else {
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 28); ctx.fill();
+    }
+    text(TIME_LABELS[i], b.x + b.w / 2, b.y + b.h / 2, 36, selected ? COLOR.buttonIcon : '#fff');
+  });
+  if (g.timeLimit === 0) text(`さきに${UNLIMITED_WIN_SCORE}てん とったらかち`, CX, 320, 30, COLOR.win);
+
+  text('レベルをえらんでね', CX, 372, 36, COLOR.line);
+  LEVEL_BUTTONS.forEach((b, i) => {
     drawButton(b);
     const cx = b.x + b.w / 2;
-    text(LEVEL_NAMES[i], cx, b.y + 48, 40, COLOR.buttonIcon);
+    text(LEVEL_NAMES[i], cx, b.y + 42, 40, COLOR.buttonIcon);
     const stars = i + 1, spacing = 78;
     const first = cx - spacing * (stars - 1) / 2;
-    for (let s = 0; s < stars; s++) polygon(starPoints(first + spacing * s, b.y + 112, 36), COLOR.buttonIcon);
+    for (let k = 0; k < stars; k++) polygon(starPoints(first + spacing * k, b.y + 102, 36), COLOR.buttonIcon);
   });
 }
 
@@ -570,7 +619,7 @@ resetPositions(true);
 requestAnimationFrame(frame);
 
 // 動作確認用(ゲームの外から状態を見られるようにする)
-window.hockey = { g, update, startGame, onGoal, DIFFICULTIES, MENU_BUTTONS, OVER_BUTTONS };
+window.hockey = { g, update, startGame, onGoal, DIFFICULTIES, TIME_BUTTONS, LEVEL_BUTTONS, OVER_BUTTONS, TIME_OPTIONS };
 })();
 </script>
 </body>
