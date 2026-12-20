@@ -121,6 +121,7 @@ const g = {
   cpu: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 },
   cpuError: 0, cpuAimError: 0, cpuErrorTimer: 0,
   dragging: false, pointerId: null,
+  trail: [], sparks: [],     // パックの尾と、打ったときの火花(見た目だけ)
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -136,6 +137,7 @@ function resetPositions(puckOnPlayerSide) {
   g.puck.x = CX + side * 200; g.puck.y = CY;
   g.puck.vx = g.puck.vy = 0;
   g.clockRunning = false;
+  g.trail.length = 0;
 }
 
 function startGame(level) {
@@ -368,9 +370,17 @@ function collideMallet(m) {
   if (along < 0) {
     p.vx -= (1 + MALLET_BOUNCE) * along * nx;
     p.vy -= (1 + MALLET_BOUNCE) * along * ny;
+    if (along < -250) spawnSparks(p.x - nx * PUCK_RADIUS, p.y - ny * PUCK_RADIUS, m === g.player ? '#7dd3fc' : '#fdba74');
   }
   const sp = Math.hypot(p.vx, p.vy);
   if (sp > PUCK_MAX_SPEED) { p.vx *= PUCK_MAX_SPEED / sp; p.vy *= PUCK_MAX_SPEED / sp; }
+}
+
+function spawnSparks(x, y, color) {
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 150 + Math.random() * 350;
+    g.sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.2 + Math.random() * 0.25, max: 0.45, color });
+  }
 }
 
 function stepPuck(dt) {
@@ -389,6 +399,8 @@ function stepPuck(dt) {
 // 1ステップ(1/60秒)の更新
 // ====================================================================
 function update(dt) {
+  g.sparks.forEach(q => { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.94; q.vy *= 0.94; q.life -= dt; });
+  g.sparks = g.sparks.filter(q => q.life > 0);
   if (g.state === 'playing') {
     updateCpuTarget(dt);
     const step = dt / SUBSTEPS;
@@ -501,11 +513,70 @@ function drawTimeBar() {
   ctx.restore();
 }
 
-function drawDisc(x, y, r, body, rim) {
-  circle(x, y, r, rim);
-  circle(x, y, r * 0.82, body);
-  circle(x, y, r * 0.38, rim);
-  circle(x, y, r * 0.26, lighten(body, 0.25));
+// マレット: 光るふち、金属のようなつや、ゆっくり回る4枚の刃、まんなかのにぎり
+function drawMallet(m, r, body, dark, glow, dir) {
+  const x = m.x, y = m.y;
+  ctx.fillStyle = 'rgba(15,27,45,0.22)';                                  // 氷にうつるかげ
+  ctx.beginPath(); ctx.ellipse(x + 4, y + 10, r, r * 0.92, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.save();
+  ctx.shadowColor = glow; ctx.shadowBlur = 26;
+  const grad = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  grad.addColorStop(0, lighten(body, 0.55)); grad.addColorStop(0.55, body); grad.addColorStop(1, dark);
+  circle(x, y, r, grad);
+  ctx.restore();
+
+  ctx.strokeStyle = lighten(body, 0.7); ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, r - 3, 0, Math.PI * 2); ctx.stroke();
+
+  ctx.save();                                                              // 回る4枚の刃
+  ctx.translate(x, y); ctx.rotate(dir * performance.now() / 900);
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI / 2);
+    polygon([[0, -r * 0.82], [r * 0.24, -r * 0.42], [0, -r * 0.3], [-r * 0.24, -r * 0.42]], 'rgba(255,255,255,0.34)');
+  }
+  ctx.restore();
+
+  circle(x, y, r * 0.42, dark);                                            // にぎり
+  const knob = ctx.createRadialGradient(x - r * 0.1, y - r * 0.12, 1, x, y, r * 0.34);
+  knob.addColorStop(0, '#ffffff'); knob.addColorStop(0.35, lighten(body, 0.4)); knob.addColorStop(1, body);
+  circle(x, y, r * 0.32, knob);
+}
+
+// パック: 光るふち、速いほど強く光る、うしろに尾を引く
+function drawPuck() {
+  const p = g.puck, speed = Math.hypot(p.vx, p.vy);
+  const last = g.trail[g.trail.length - 1];
+  if (speed < 30 || (last && Math.hypot(last.x - p.x, last.y - p.y) > 150)) g.trail.length = 0;
+  g.trail.push({ x: p.x, y: p.y });
+  if (g.trail.length > 10) g.trail.shift();
+  g.trail.forEach((t, i) => {
+    const k = (i + 1) / g.trail.length;
+    ctx.globalAlpha = k * 0.3; circle(t.x, t.y, PUCK_RADIUS * (0.45 + 0.5 * k), COLOR.puckRim);
+  });
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = 'rgba(15,27,45,0.22)';
+  ctx.beginPath(); ctx.ellipse(p.x + 3, p.y + 7, PUCK_RADIUS, PUCK_RADIUS * 0.9, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.shadowColor = COLOR.puckRim; ctx.shadowBlur = 12 + Math.min(speed / PUCK_MAX_SPEED, 1) * 26;
+  circle(p.x, p.y, PUCK_RADIUS, COLOR.puckRim);
+  ctx.restore();
+  const body = ctx.createRadialGradient(p.x - 7, p.y - 8, 2, p.x, p.y, PUCK_RADIUS * 0.85);
+  body.addColorStop(0, '#4b5563'); body.addColorStop(1, '#0f172a');
+  circle(p.x, p.y, PUCK_RADIUS * 0.82, body);
+  ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(p.x, p.y, PUCK_RADIUS * 0.5, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath(); ctx.ellipse(p.x - 8, p.y - 10, 7, 3.5, -0.7, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawSparks() {
+  g.sparks.forEach(q => {
+    ctx.globalAlpha = clamp(q.life / q.max, 0, 1);
+    circle(q.x, q.y, 4.5, q.color);
+  });
+  ctx.globalAlpha = 1;
 }
 
 function drawButton(b) {
@@ -573,9 +644,10 @@ function drawOver() {
 function draw() {
   ctx.fillStyle = COLOR.bg; ctx.fillRect(0, 0, W, H);
   drawCourt();
-  drawDisc(g.puck.x, g.puck.y, PUCK_RADIUS, COLOR.puck, COLOR.puckRim);
-  drawDisc(g.player.x, g.player.y, MALLET_RADIUS, COLOR.player, COLOR.playerDark);
-  drawDisc(g.cpu.x, g.cpu.y, MALLET_RADIUS, COLOR.cpu, COLOR.cpuDark);
+  drawPuck();
+  drawMallet(g.player, MALLET_RADIUS, COLOR.player, COLOR.playerDark, '#38bdf8', 1);
+  drawMallet(g.cpu, MALLET_RADIUS, COLOR.cpu, COLOR.cpuDark, '#fb923c', -1);
+  drawSparks();
 
   if (g.state === 'menu') drawMenu();
   else if (g.state === 'goal') {
